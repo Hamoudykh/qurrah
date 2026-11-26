@@ -70,6 +70,8 @@ async function fakeRelay(route) {
   return reply(404, { error: 'not_found' });
 }
 if (RELAY) await context.route(`${RELAY}/**`, fakeRelay);
+// every other test browser also gets the fake relay: tests never touch the real one
+const newCtx = async (opts) => { const c = await browser.newContext(opts); if (RELAY) await c.route(`${RELAY}/**`, fakeRelay); return c; };
 
 await check('first launch: access code screen, Arabic, right-to-left, no tabs', async () => {
   await page.goto(BASE);
@@ -337,7 +339,7 @@ if (CODE) {
   await check('setup link on a new phone: code screen first, then the setup continues', async () => {
     const pl = (en, role) => { const c = CITIES.find((x) => x.name.en === en); return { cityId: c.id, role, lat: c.lat, lon: c.lon, tz: c.tz }; };
     const code = encodeSetup([{ name: 'Person C', places: [pl('Tamra', 'home')] }]);
-    const ctx2 = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, timezoneId: 'Asia/Jerusalem' });
+    const ctx2 = await newCtx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, timezoneId: 'Asia/Jerusalem' });
     const p2 = await ctx2.newPage();
     p2.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
     await p2.goto(`${BASE}#/setup/${code}`);
@@ -357,7 +359,7 @@ if (CODE) {
     const ua = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
     const opts = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, timezoneId: 'Asia/Jerusalem', userAgent: ua };
     // 1) the link opened in Safari: the hint is shown
-    const safari = await browser.newContext(opts);
+    const safari = await newCtx(opts);
     const p1 = await safari.newPage();
     p1.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
     await p1.goto(url);
@@ -366,7 +368,7 @@ if (CODE) {
     await p1.waitForSelector('.ios-hint [data-act=copy-link]', { timeout: 10000 });
     await safari.close();
     // 2) the Home Screen app (separate storage, opens at the start page): paste the link on the welcome screen
-    const app = await browser.newContext(opts);
+    const app = await newCtx(opts);
     const p2 = await app.newPage();
     p2.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
     await p2.goto(`${BASE}#/`);
@@ -386,8 +388,7 @@ if (CODE) {
 
 if (RELAY) {
   await check('family relay: a personal code sets the phone up; send a dhikr; a pushed message reaches the inbox', async () => {
-    const c3 = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, timezoneId: 'Asia/Jerusalem', locale: 'en-US' });
-    await c3.route(`${RELAY}/**`, fakeRelay);
+    const c3 = await newCtx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, timezoneId: 'Asia/Jerusalem', locale: 'en-US' });
     await c3.grantPermissions(['notifications'], { origin: BASE.replace(/\/$/, '') });
     const p3 = await c3.newPage();
     p3.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));

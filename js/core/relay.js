@@ -7,8 +7,8 @@ import { addPeople } from './store.js';
 import { decodeSetup } from '../logic/people.js';
 import { CITIES } from '../data/cities.js';
 
-export const RELAY_URL = 'https://qurrah-relay.example.workers.dev';
-export const VAPID_PUBLIC = '';
+export const RELAY_URL = 'https://qurrah-relay.mkh57940.workers.dev';
+export const VAPID_PUBLIC = 'BJ2KSviHOXkqKsKeVzFrpwWh-3jrMT2DluC8wQE_eRYf4PhMV2C5K0hg5W5DWZEzqRTsVuFZ0aCg50l0VVIxX14';
 export const relayConfigured = () => !RELAY_URL.includes('example') && VAPID_PUBLIC.length > 80;
 
 const KEY = 'qurrah:relay';
