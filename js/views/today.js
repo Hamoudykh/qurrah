@@ -15,7 +15,7 @@ import { ic, itemTitle, rangeLabel, errorBox, surahName } from './ui.js';
 import { ring, prayerIcon, skyPeriod, skyArc, skyStars } from './viz.js';
 import { personAvatar, personNext } from './people-ui.js';
 import { messagesSection, bindMessages } from './msg-ui.js';
-import { messages, relayConfigured } from '../core/relay.js';
+import { messages, relayConfigured, connected } from '../core/relay.js';
 import { loadPassage, wordsHTML, ayahEnd, translationModes, queueAudio, plannerPool } from './passage.js';
 
 export async function render(ctx) {
@@ -65,7 +65,10 @@ export async function render(ctx) {
   const qibla = loc ? Math.round(qiblaBearing(loc.lat, loc.lon)) : null;
 
   const h = heroHTML();
+  // A phone that is not connected yet gets the personal-code card first, so it is not missed.
+  const msgsFirst = relayConfigured() && !connected();
   mount(ctx.el, html`
+    ${msgsFirst ? html`<div id="msgs"></div>` : ''}
     <section class="sky sky-${h.period}" id="hero">${h.inner}</section>
 
     <div class="quick">
@@ -81,7 +84,7 @@ export async function render(ctx) {
       <a class="q-tile" href="#/pray?tab=khushu"><span class="q-ic dusk">${ic('heart')}</span><span class="q-text"><b>${t('tab_khushu')}</b><small>${t('beforeYouPrayHint')}</small></span></a>
     </div>
 
-    <div id="msgs"></div>
+    ${msgsFirst ? '' : html`<div id="msgs"></div>`}
 
     ${s.people.length ? html`<div class="section-title"><h3>${ic('heart')} ${t('family')}</h3><a class="small" href="#/times">${t('allTimes')}</a></div>
     <section class="card"><ul class="fam-list">${s.people.map((p, i) => {
@@ -171,7 +174,7 @@ export async function render(ctx) {
   drawMsgs(true);
   const onInbox = () => drawMsgs(false);
   window.addEventListener('qurrah:inbox', onInbox);
-  const offMsgs = bindMessages(msgsEl, () => drawMsgs(true));
+  const offMsgs = bindMessages(msgsEl, () => (msgsFirst ? ctx.onUnlock() : drawMsgs(true)));
 
   async function share() {
     if (!passage) return;

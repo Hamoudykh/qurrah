@@ -126,6 +126,7 @@ await check('today: sky hero, quick tiles, daily verse from the API', async () =
   const tr = await page.textContent('#daily .translation');
   if (!tr || tr.trim().length < 10) throw new Error('no translation');
   if ((await page.locator('.q-tile').count()) !== 4) throw new Error('quick tiles');
+  if (RELAY && !(await page.$('#view > #msgs:first-child .msg-card.connect'))) throw new Error('personal-code card not first on a phone that is not connected');
   if (!(await page.locator('#daily .ayah-end svg').count())) throw new Error('ayah medallion');
 });
 
