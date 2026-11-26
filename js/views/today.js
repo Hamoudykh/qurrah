@@ -14,6 +14,8 @@ import { player } from '../core/audio.js';
 import { ic, itemTitle, rangeLabel, errorBox, surahName } from './ui.js';
 import { ring, prayerIcon, skyPeriod, skyArc, skyStars } from './viz.js';
 import { personAvatar, personNext } from './people-ui.js';
+import { messagesSection, bindMessages } from './msg-ui.js';
+import { messages, relayConfigured } from '../core/relay.js';
 import { loadPassage, wordsHTML, ayahEnd, translationModes, queueAudio, plannerPool } from './passage.js';
 
 export async function render(ctx) {
@@ -78,6 +80,8 @@ export async function render(ctx) {
       <a class="q-tile" href="#/qibla"><span class="q-ic sky">${ic('compass')}</span><span class="q-text"><b>${t('qibla')}</b><small>${qibla != null ? html`<span dir="ltr">${fmtNum(qibla)}°</span>` : t('qiblaTeaserShort')}</small></span></a>
       <a class="q-tile" href="#/pray?tab=khushu"><span class="q-ic dusk">${ic('heart')}</span><span class="q-text"><b>${t('tab_khushu')}</b><small>${t('beforeYouPrayHint')}</small></span></a>
     </div>
+
+    <div id="msgs"></div>
 
     ${s.people.length ? html`<div class="section-title"><h3>${ic('heart')} ${t('family')}</h3><a class="small" href="#/times">${t('allTimes')}</a></div>
     <section class="card"><ul class="fam-list">${s.people.map((p, i) => {
@@ -157,6 +161,18 @@ export async function render(ctx) {
   };
   drawDaily();
 
+  // ---- family messages ----
+  const msgsEl = ctx.el.querySelector('#msgs');
+  async function drawMsgs(fetchServer = false) {
+    if (!relayConfigured()) return;
+    const list = await messages({ fetchServer });
+    if (ctx.isCurrent()) mount(msgsEl, messagesSection(list));
+  }
+  drawMsgs(true);
+  const onInbox = () => drawMsgs(false);
+  window.addEventListener('qurrah:inbox', onInbox);
+  const offMsgs = bindMessages(msgsEl, () => drawMsgs(true));
+
   async function share() {
     if (!passage) return;
     const ref = `${surahName(dv.surah)} ${rangeLabel(dItem)}`;
@@ -181,5 +197,5 @@ export async function render(ctx) {
     if (a === 'known') { markKnown(dItem.id); celebrate(b); toast(t('addedToMySurahs')); drawDaily(); }
   });
 
-  return () => { clearInterval(timer); off(); };
+  return () => { clearInterval(timer); off(); offMsgs(); window.removeEventListener('qurrah:inbox', onInbox); };
 }

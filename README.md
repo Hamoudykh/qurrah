@@ -5,7 +5,9 @@
 A mobile-first, installable web app (PWA) that helps you **grow the surahs you recite in
 salah**, **understand what you are saying**, and **pray with more khushu'**.
 Arabic-first interface (English and Hebrew also available) with full RTL, dark mode, and
-offline use. No ads, no tracking, no accounts. A one-time access code keeps it private (see Privacy).
+offline use. No ads, no tracking, no accounts. A one-time access code keeps it private, and
+an optional **family relay** lets family members send each other messages and dhikr as phone
+notifications (see *Family messages*).
 
 **Arabic is the main language** (right-to-left throughout); English and Hebrew are one tap away in Settings.
 
@@ -156,16 +158,66 @@ docs/      PLAN.md  SOURCES.md  TO-VERIFY.md  screenshots/
 * Prayer times, qibla and the city list work fully offline. City *search* needs a connection.
 * Audio from `verses.quran.com` (Alafasy, Abdul Basit, Minshawi) can be saved. Other hosts stream only.
 
+## Family messages (the relay)
+
+Phones cannot send notifications to each other directly: push services (Apple, Google,
+Mozilla) refuse requests from web pages. So a tiny relay sits in the middle: `relay/`, a
+Cloudflare Worker (free plan) with Cloudflare KV storage.
+
+* **Personal codes.** Each family member has a 6-digit personal code. Entered on the first
+  screen of a new phone, it connects the phone: who you are, your people and places (prayer
+  times), and messages. On iPhone, do this **inside the app opened from the Home Screen icon**:
+  Safari and the Home Screen app keep separate data, and the first screen in Safari shows how
+  to install. The old shared code still opens the app (offline, without messages).
+* **Send** a message or a dhikr from Today → *Family messages*. Six common adhkar can be sent with
+  one tap; each shows its hadith source (`js/data/adhkar.js`). The phone shows a notification
+  (title "Message from …" / "Dhikr from …"), and the message stays in the in-app inbox.
+* **Notifications** need one tap on *Turn on notifications* on each phone. iPhone: iOS 16.4 or
+  later, and only in the Home Screen app.
+* **Family changes** (names, places) made on the relay reach every connected phone the next
+  time the app opens.
+
+What the relay stores: the family list (names + places, the same data as a setup link), salted
+hashes of the personal codes, hashed device tokens, each phone's push subscription, and the last
+100 messages per person. Messages are sent to phones with Web Push encryption (RFC 8291), so the
+push service cannot read them; the relay itself handles them in plain text. Wrong codes are
+limited to 10 tries per 15 minutes per network address.
+
+Run it yourself:
+
+```bash
+NODE_USE_ENV_PROXY=1 node scripts/deploy-relay.mjs --init-secrets --secrets-file ~/qurrah-relay-secrets.json
+```
+
+```bash
+node scripts/relay-admin.mjs --secrets-file ~/qurrah-relay-secrets.json family <setup-code> mohammad:محمد bayan:بيان
+```
+
+```bash
+node scripts/relay-admin.mjs --secrets-file ~/qurrah-relay-secrets.json code bayan
+```
+
+`deploy-relay.mjs` needs a Cloudflare API token from the *Edit Cloudflare Workers* template in
+`CF_API_TOKEN`. It writes the public relay URL and key to `relay/config.json`,
+`js/core/relay.js` and the CSP in `index.html`. Later deploys (code only) need no flags.
+
+## Updates
+
+Every push to `main` is live within a minute or two. An installed app checks for a new version
+whenever it is opened or brought back to the screen, installs it in the background and reloads
+once (never while you are typing), then says "Qurrah was updated".
+
 ## Notifications: an honest limitation
 
-A web app can't wake itself at a set time without a push server, and this app deliberately
-has none. Prayer and daily-verse notifications fire while the app is open or was recently
-used. **For reminders that always arrive, use "Add to my calendar (.ics)"**: it adds 30 days
+Family messages arrive as real push notifications (above). Prayer and daily-verse reminders are
+different: a web app can't wake itself at a set time without a server, so they fire while the
+app is open or was recently used. **For reminders that always arrive, use "Add to my calendar (.ics)"**: it adds 30 days
 of prayer times, or a daily verse reminder, with alarms to your phone's calendar.
 
 ## Privacy
 
 No accounts, analytics, ads or cookies. The Content-Security-Policy lets the app contact only:
+* the family relay (`*.workers.dev`, see *Family messages*), only when a personal code is used
 * `api.quran.com` and `verses.quran.com`
 * the Quranic Audio mirrors
 * `api.alquran.cloud` and `cdn.islamic.network` (fallback)

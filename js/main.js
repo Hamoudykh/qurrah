@@ -1,10 +1,11 @@
 // App shell: router, tabs, theme/language, mini player, service worker, reminders.
 import { getState, subscribe, settings, update } from './core/store.js';
 import { setLang, t, getLang } from './core/i18n.js';
-import { $, mount, on, esc } from './core/dom.js';
+import { $, mount, on, esc, toast } from './core/dom.js';
 import { player } from './core/audio.js';
 import { startScheduler } from './core/notify.js';
 import { isUnlocked } from './core/access.js';
+import { relayConfigured, connected, refresh as refreshRelay, syncPush } from './core/relay.js';
 import { icon } from './views/ui.js';
 
 const ROUTES = {
@@ -20,9 +21,11 @@ const ROUTES = {
   settings: () => import('./views/settings.js'),
   sources: () => import('./views/sources.js'),
   setup: () => import('./views/setup.js'),
+  inbox: () => import('./views/inbox.js'),
+  send: () => import('./views/send.js'),
 };
-const TAB_OF = { '': 'today', learn: 'learn', item: 'learn', review: 'me', pray: 'pray', times: 'times', qibla: 'times', me: 'me', settings: 'me', sources: 'me', welcome: '', setup: 'times', gate: '' };
-const DETAIL = new Set(['item', 'review', 'qibla', 'settings', 'sources', 'setup']);
+const TAB_OF = { '': 'today', learn: 'learn', item: 'learn', review: 'me', pray: 'pray', times: 'times', qibla: 'times', me: 'me', settings: 'me', sources: 'me', welcome: '', setup: 'times', gate: '', inbox: 'today', send: 'today' };
+const DETAIL = new Set(['item', 'review', 'qibla', 'settings', 'sources', 'setup', 'inbox', 'send']);
 
 let cleanup = null;
 let renderToken = 0;
@@ -159,6 +162,7 @@ function boot() {
       lastRoute = null;
       render();
       renderMini();
+      syncPush().catch(() => {}); // notification titles follow the app language
     }
   });
 
@@ -171,10 +175,50 @@ function boot() {
   setupMini();
   render();
   startScheduler();
+  setupServiceWorker();
+  relaySync();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') relaySync(); });
+  try {
+    if (sessionStorage.getItem('qurrah:updated')) { sessionStorage.removeItem('qurrah:updated'); setTimeout(() => toast(t('appUpdated')), 600); }
+  } catch { /* ignore */ }
+}
 
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW registration failed', e));
-  }
+// ---- family relay: pick up family changes and keep this phone's notifications registered ----
+let lastSync = 0;
+async function relaySync() {
+  if (!relayConfigured() || !connected() || !isUnlocked() || Date.now() - lastSync < 60_000) return;
+  lastSync = Date.now();
+  try { await refreshRelay(); } catch { /* offline */ }
+  try { await syncPush(); } catch (e) { console.warn('push sync', e); }
+  window.dispatchEvent(new Event('qurrah:inbox'));
+}
+
+// ---- service worker: offline shell, notifications, and quiet automatic updates ----
+function setupServiceWorker() {
+  if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    setInterval(check, 30 * 60 * 1000);
+  }).catch((e) => console.warn('SW registration failed', e));
+
+  // A new version took over: reload once to run it, but never in the middle of typing.
+  let pending = false;
+  const reload = () => {
+    try { sessionStorage.setItem('qurrah:updated', '1'); } catch { /* ignore */ }
+    location.reload();
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || pending) return;
+    pending = true;
+    const busy = () => ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) || parseHash().route === 'send';
+    if (!busy()) { reload(); return; }
+    window.addEventListener('hashchange', () => reload(), { once: true });
+  });
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data?.type === 'inbox') window.dispatchEvent(new Event('qurrah:inbox'));
+  });
 }
 
 boot();

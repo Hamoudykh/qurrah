@@ -1,9 +1,12 @@
-// First-run access code screen. Shown in front of every route until the code is entered once
-// on this device; then the app continues to wherever the link pointed (e.g. a setup link).
+// First-run access code screen. Shown in front of every route until a code is entered once on
+// this device; then the app continues to wherever the link pointed (e.g. a setup link).
+// A personal code (checked by the family relay) also sets the phone up: who you are, your
+// people and places, and family messages. The shared code still works offline, app only.
 import { html, mount, on, buzz, celebrate } from '../core/dom.js';
 import { t, LANGS, getLang } from '../core/i18n.js';
 import { setSetting } from '../core/store.js';
 import { ACCESS, checkCode, normalizeCode, unlock } from '../core/access.js';
+import { login, connect, nameOf, isIOS, isStandalone, RelayError } from '../core/relay.js';
 import { ic } from './ui.js';
 
 // Wrong tries in this session. After 5, the screen waits a little before the next try.
@@ -23,6 +26,15 @@ export async function render(ctx) {
         ${LANGS.map((l) => html`<button type="button" role="radio" aria-checked="${getLang() === l.id}" class="${getLang() === l.id ? 'on' : ''}" data-lang="${l.id}" lang="${l.id}">${l.name}</button>`)}
       </div>
     </section>
+    ${isIOS() && !isStandalone() ? html`<section class="card install-ios">
+      <h3>${ic('download')} ${t('installTitle')}</h3>
+      <ol>
+        <li>${t('installStep1')} <span class="ios-share" aria-hidden="true">${ic('share')}</span></li>
+        <li>${t('installStep2')}</li>
+        <li>${t('installStep3')}</li>
+      </ol>
+      <p class="small muted">${t('installWhy')}</p>
+    </section>` : ''}
     <form class="card gate-card" data-form="code" novalidate>
       <span class="gate-key" aria-hidden="true">${ic('key')}</span>
       <h3>${t('gateTitle')}</h3>
@@ -51,19 +63,29 @@ export async function render(ctx) {
     if (code.length !== n) { say(t('gateWrong')); return; }
     busy = true; btn.disabled = true; btn.textContent = t('gateChecking');
     let ok = false;
-    try { ok = await checkCode(code); } catch (e) { console.error(e); say(t('errorGeneric')); }
+    let person = '';
+    try {
+      // 1) a personal code (needs internet the first time) — 2) the shared code, checked on the phone
+      let res = null;
+      try { res = await login(code); } catch (e) { if (e instanceof RelayError && e.status === 429) throw e; }
+      if (res) { connect(res); person = nameOf(res.me); ok = true; } else ok = await checkCode(code);
+    } catch (e) {
+      if (e instanceof RelayError && e.status === 429) { waitUntil = Date.now() + 60_000; say(t('gateWait')); } else { console.error(e); say(t('errorGeneric')); }
+    }
     if (!ctx.isCurrent()) return;
     busy = false; btn.disabled = false; btn.textContent = t('gateEnter');
     if (ok) {
       fails = 0;
       unlock();
-      say('', false);
+      say(person ? t('gateWelcome', { name: person }) : '', false);
+      msg.classList.toggle('hello', !!person);
       input.classList.add('ok');
       celebrate(btn);
       buzz(12);
-      setTimeout(() => ctx.onUnlock(), 450);
+      setTimeout(() => ctx.onUnlock(), person ? 1100 : 450);
       return;
     }
+    if (msg.textContent === t('gateWait')) return;
     if (msg.textContent === t('errorGeneric')) return;
     fails++;
     if (fails >= 5) { waitUntil = Date.now() + 30_000; fails = 0; }

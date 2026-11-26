@@ -48,6 +48,29 @@ const CODE = process.env.QURRAH_CODE || '';
 const arabicDigits = (s) => [...s].map((d) => String.fromCharCode(0x660 + Number(d))).join('');
 const skip = (name) => { step++; results.push(`skip ${step}. ${name} (set QURRAH_CODE)`); };
 
+// A fake family relay, so the smoke test never touches the real one (relay/ has its own tests).
+let RELAY = null;
+try { RELAY = JSON.parse(readFileSync(join(root, 'relay/config.json'), 'utf8')).url; } catch { /* relay not deployed */ }
+const fake = { sent: [], subs: [] };
+const plOf = (en, role) => { const c = CITIES.find((x) => x.name.en === en); return { cityId: c.id, role, lat: c.lat, lon: c.lon, tz: c.tz }; };
+const FAMILY = { rev: 1, people: [{ id: 'pa', name: 'Person A' }, { id: 'pb', name: 'Person B' }],
+  setup: encodeSetup([{ name: 'Person A', places: [plOf('Haifa', 'home')] }, { name: 'Person B', places: [plOf('Tamra', 'home'), plOf('Beersheba', 'study')] }]) };
+async function fakeRelay(route) {
+  const req = route.request();
+  const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
+  if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+  const reply = (status, body) => route.fulfill({ status, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const body = req.postData() ? JSON.parse(req.postData()) : {};
+  const p = new URL(req.url()).pathname;
+  if (p === '/v1/login') return body.code === '246810' ? reply(200, { token: 'tok-b', me: 'pb', family: FAMILY }) : reply(401, { error: 'wrong_code' });
+  if (p === '/v1/me') return reply(200, { me: 'pb', family: FAMILY });
+  if (p === '/v1/inbox') return reply(200, { messages: [] });
+  if (p === '/v1/subscribe') { fake.subs.push(body); return reply(200, { ok: true, devices: 1 }); }
+  if (p === '/v1/send') { fake.sent.push(body); return reply(200, { ok: true, results: [{ to: body.to, devices: 1, delivered: 1 }] }); }
+  return reply(404, { error: 'not_found' });
+}
+if (RELAY) await context.route(`${RELAY}/**`, fakeRelay);
+
 await check('first launch: access code screen, Arabic, right-to-left, no tabs', async () => {
   await page.goto(BASE);
   await page.waitForSelector('.gate #gate-code');
@@ -338,6 +361,7 @@ if (CODE) {
     const p1 = await safari.newPage();
     p1.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
     await p1.goto(url);
+    await p1.waitForSelector('.install-ios', { timeout: 10000 });
     await p1.fill('#gate-code', CODE);
     await p1.waitForSelector('.ios-hint [data-act=copy-link]', { timeout: 10000 });
     await safari.close();
@@ -359,6 +383,48 @@ if (CODE) {
     await app.close();
   });
 } else skip('iPhone: paste the setup link inside the Home Screen app');
+
+if (RELAY) {
+  await check('family relay: a personal code sets the phone up; send a dhikr; a pushed message reaches the inbox', async () => {
+    const c3 = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, timezoneId: 'Asia/Jerusalem', locale: 'en-US' });
+    await c3.route(`${RELAY}/**`, fakeRelay);
+    await c3.grantPermissions(['notifications'], { origin: BASE.replace(/\/$/, '') });
+    const p3 = await c3.newPage();
+    p3.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+    await p3.goto(BASE);
+    await p3.fill('#gate-code', '246810');
+    await p3.waitForSelector('#gate-msg.hello', { timeout: 10000 });
+    if (!(await p3.textContent('#gate-msg')).includes('Person B')) throw new Error('no welcome by name');
+    await p3.waitForSelector('[data-go="1"]', { timeout: 10000 });
+    const st = await p3.evaluate(() => JSON.parse(localStorage.getItem('qurrah:v1')));
+    if (st.people.length !== 2 || st.people.find((x) => x.id === st.me)?.name !== 'Person B') throw new Error('family not applied');
+    if (st.settings.prayer.location?.lat == null) throw new Error('home place not used for prayer times');
+    await p3.click('[data-go="1"]');
+    await p3.click('[data-go="2"]');
+    await p3.click('[data-act=start]');
+    await p3.waitForSelector('#msgs .msg-card', { timeout: 10000 });
+    const href = await p3.getAttribute('#msgs .msg-actions a.gold', 'href');
+    if (href !== '#/send?to=pa&kind=dhikr') throw new Error(`send link ${href}`);
+    await p3.click('#msgs .msg-actions a.gold');
+    await p3.waitForSelector('.dhikr-opt');
+    await p3.click('[data-preset="subhan-bihamdih"]');
+    if (!(await p3.inputValue('#msg-text')).includes('سُبْحَانَ')) throw new Error('preset not filled');
+    await p3.click('#send-btn');
+    await p3.waitForSelector('.msg.mine', { timeout: 10000 });
+    const sent = fake.sent.at(-1);
+    if (sent?.to !== 'pa' || sent.kind !== 'dhikr' || sent.preset !== 'subhan-bihamdih') throw new Error(`sent ${JSON.stringify(sent)}`);
+    // a push arrives (delivered straight to the service worker)
+    const cdp = await c3.newCDPSession(p3);
+    const regId = new Promise((res) => cdp.on('ServiceWorker.workerRegistrationUpdated', (e) => { const r = e.registrations.find((x) => x.scopeURL.startsWith(BASE) && !x.isDeleted); if (r) res(r.registrationId); }));
+    await cdp.send('ServiceWorker.enable');
+    await cdp.send('ServiceWorker.deliverPushMessage', { origin: BASE.replace(/\/$/, ''), registrationId: await regId,
+      data: JSON.stringify({ id: 'm1', from: 'pa', fromName: 'Person A', to: 'pb', kind: 'msg', text: 'Hello from A', ts: Date.now(), title: 'Message from Person A' }) });
+    await p3.waitForFunction(() => [...document.querySelectorAll('.msg.theirs .msg-text')].some((x) => x.textContent === 'Hello from A'), null, { timeout: 10000 });
+    await p3.evaluate(() => { location.hash = '#/'; });
+    await p3.waitForSelector('#msgs .msg.theirs', { timeout: 10000 });
+    await c3.close();
+  });
+} else skip('family relay (relay/config.json missing)');
 
 await check('Arabic interface: RTL and Arabic labels', async () => {
   await go('#/settings');
