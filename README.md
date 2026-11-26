@@ -204,8 +204,18 @@ node scripts/relay-admin.mjs --secrets-file ~/qurrah-relay-secrets.json code bay
 ## Updates
 
 Every push to `main` is live within a minute or two. An installed app checks for a new version
-whenever it is opened or brought back to the screen, installs it in the background and reloads
-once (never while you are typing), then says "Qurrah was updated".
+whenever it is opened or brought back to the screen.
+
+Each version is **one complete set of files**: the service worker downloads the whole set fresh
+(bypassing the browser's HTTP cache), serves files only from that set, and when a new version
+takes over, every open page reloads once and then says "Qurrah was updated". Old and new files
+are never mixed. Mixing them breaks ES module imports: a new screen asks an old, already-loaded
+file for something it does not have yet. This happened once on a real phone. If it ever
+happens anyway, the app clears its cached files and reloads itself, once per session.
+
+`npm run update-check` reproduces that case: it serves a copy of the site with GitHub Pages'
+caching, publishes a new version while a page is open, and checks the page switches cleanly.
+**Bump `VERSION` in `sw.js` with every change to app files.**
 
 ## Notifications: an honest limitation
 

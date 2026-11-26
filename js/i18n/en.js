@@ -274,4 +274,5 @@ export default {
   gateWelcome: 'Welcome, {name}', appUpdated: 'Qurrah was updated',
   installTitle: 'First, add Qurrah to your Home Screen', installStep1: 'Tap the Share button at the bottom of Safari', installStep2: 'Choose “Add to Home Screen”, then “Add”.',
   installStep3: 'Open Qurrah from the new icon and enter your code there.', installWhy: 'On iPhone, notifications only work in the Home Screen app, and what you enter here in Safari does not carry over to it.',
+  updatingApp: 'Updating Qurrah…',
 };

@@ -1,9 +1,14 @@
 // Service worker: precaches the app shell so the app opens offline.
 // Quran text/translations/tafsir and audio are cached by the app itself (Cache Storage
 // "qurrah-data-v1" / "qurrah-audio-v1") when you open or save a passage.
-// Bump VERSION when files change; shell files are also refreshed in the background.
+//
+// Updates: every version is one complete, consistent set of files. Bump VERSION when files
+// change. The new worker downloads the whole set fresh (bypassing the HTTP cache), takes over,
+// deletes the old set and reloads open pages once, so old and new files are never mixed
+// (mixing them breaks ES module imports). Files are served cache-first from the current set
+// and never refreshed one by one.
 
-const VERSION = 'v3.0.2';
+const VERSION = 'v3.1.0';
 const SHELL_CACHE = `qurrah-shell-${VERSION}`;
 
 const SHELL = [
@@ -35,10 +40,14 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    for (const key of await caches.keys()) {
-      if (key.startsWith('qurrah-shell-') && key !== SHELL_CACHE) await caches.delete(key);
-    }
+    const old = (await caches.keys()).filter((k) => k.startsWith('qurrah-shell-') && k !== SHELL_CACHE);
+    for (const key of old) await caches.delete(key);
     await self.clients.claim();
+    if (!old.length) return; // first install: nothing old is running
+    // Ask pages that were running the previous version to reload, so they load one consistent
+    // set (the page also reloads on 'controllerchange'). Not WindowClient.navigate(): for a URL
+    // with a #route it is a same-page jump that cancels the page's own reload.
+    for (const c of await self.clients.matchAll({ type: 'window' })) c.postMessage({ type: 'reload' });
   })());
 });
 
@@ -48,18 +57,16 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // APIs/audio: handled by the app's own cache
 
-  // Stale-while-revalidate for the app shell; navigations fall back to index.html.
+  // Cache-first from this version's set; navigations get this version's index.html.
   event.respondWith((async () => {
     const cache = await caches.open(SHELL_CACHE);
-    const key = req.mode === 'navigate' ? './index.html' : req;
-    const cached = await cache.match(key, { ignoreSearch: true });
-    const network = fetch(req).then((res) => {
-      if (res.ok && res.type === 'basic') cache.put(req.mode === 'navigate' ? './index.html' : req, res.clone());
-      return res;
-    }).catch(() => null);
-    if (cached) { event.waitUntil(network); return cached; }
-    const res = await network;
-    return res || new Response('Offline', { status: 503, headers: { 'content-type': 'text/plain' } });
+    const cached = await cache.match(req.mode === 'navigate' ? './index.html' : req, { ignoreSearch: true });
+    if (cached) return cached;
+    try {
+      return await fetch(req);
+    } catch {
+      return new Response('Offline', { status: 503, headers: { 'content-type': 'text/plain' } });
+    }
   })());
 });
 

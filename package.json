@@ -12,6 +12,7 @@
     "cities": "node scripts/build-cities.mjs",
     "icons": "node scripts/build-icons.mjs",
     "smoke": "node scripts/smoke.mjs",
+    "update-check": "node scripts/update-check.mjs",
     "shots": "node scripts/screenshots.mjs"
   },
   "engines": {

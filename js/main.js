@@ -101,8 +101,27 @@ async function render() {
     if (!query.keepScroll) window.scrollTo(0, 0);
   } catch (e) {
     console.error(e);
+    if (await healAfterBrokenUpdate(e)) return;
     mount(el, `<div class="card error"><p>${t('errorGeneric')}</p><pre class="small">${esc(e.message || e)}</pre></div>`);
   }
+}
+
+/**
+ * A screen failed to load because its files came from two versions (an update was caught half
+ * way). Drop the cached app files, fetch the current version and reload — once per session.
+ */
+async function healAfterBrokenUpdate(e) {
+  const msg = String(e?.message || e);
+  if (!/binding name|does not provide an export|dynamically imported module|Importing a module script failed|error loading dynamically imported/i.test(msg)) return false;
+  try { if (sessionStorage.getItem('qurrah:healed')) return false; sessionStorage.setItem('qurrah:healed', '1'); } catch { return false; }
+  mount($('#view'), `<div class="card center"><p>${esc(t('updatingApp'))}</p></div>`);
+  try {
+    for (const k of await caches.keys()) if (k.startsWith('qurrah-shell-')) await caches.delete(k);
+    const reg = await navigator.serviceWorker?.getRegistration();
+    await reg?.update();
+  } catch { /* ignore */ }
+  location.reload();
+  return true;
 }
 
 // ---- mini player (visible whenever an ayah is loaded) ----
@@ -197,27 +216,24 @@ async function relaySync() {
 function setupServiceWorker() {
   if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
   const hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.register('./sw.js').then((reg) => {
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
     const check = () => reg.update().catch(() => {});
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
     setInterval(check, 30 * 60 * 1000);
   }).catch((e) => console.warn('SW registration failed', e));
 
-  // A new version took over: reload once to run it, but never in the middle of typing.
-  let pending = false;
+  // A new version took over: reload at once, so this page never runs old and new files together.
+  let reloading = false;
   const reload = () => {
+    if (reloading) return;
+    reloading = true;
     try { sessionStorage.setItem('qurrah:updated', '1'); } catch { /* ignore */ }
     location.reload();
   };
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController || pending) return;
-    pending = true;
-    const busy = () => ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) || parseHash().route === 'send';
-    if (!busy()) { reload(); return; }
-    window.addEventListener('hashchange', () => reload(), { once: true });
-  });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) reload(); });
   navigator.serviceWorker.addEventListener('message', (e) => {
     if (e.data?.type === 'inbox') window.dispatchEvent(new Event('qurrah:inbox'));
+    if (e.data?.type === 'reload') reload();
   });
 }
 
